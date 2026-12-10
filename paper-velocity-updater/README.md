@@ -183,7 +183,7 @@ CDN is, since that download already happened, on its own schedule, before the re
   trigger a swap either.** These do go through the panel, but the page creates its own
   `new DaemonServerRepository()` instead of taking it from the container
   (`app/Filament/App/Resources/Servers/Pages/ListServers.php`, the same in every panel version from
-  v1.0.0-rc.1 to at least v1.0.0-rc.4), so the decorated repository this plugin registers is never
+  v1.0.0-rc.1 to at least v1.0.0-rc.5), so the decorated repository this plugin registers is never
   used there - a plugin can't change that without patching the panel itself.
   A restart **does** go through this plugin, and does swap in a staged update, when it's sent through
   a panel API instead of the browser's console - which is exactly how the two ways you'd realistically

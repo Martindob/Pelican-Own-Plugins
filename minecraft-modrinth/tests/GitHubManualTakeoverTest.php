@@ -972,6 +972,143 @@ namespace {
     $service->tree = ['EthoriaChat-1.9.1.jar' => ['sha' => R::gitBlobSha($bagsJar), 'size' => strlen($bagsJar)]];
     check(throwsReason(fn () => $service->verify(['path' => 'minecraft/EthoriaChat/releases/EthoriaChat-1.9.1.jar', 'filename' => 'EthoriaChat-1.9.1.jar'] + $impostor, $sha, $bagsJar), GitHubSourceException::CHECKSUM_MISMATCH, $message) && str_contains((string) $message, 'ethoriabags'), 'verify: jar of another plugin');
 
+    // ------------------------------------------------------------------
+    // 1.9.2: a jar without a version in its name, and a missing or damaged .github-plugins.json
+    // ------------------------------------------------------------------
+    $metadataPath = 'plugins/.github-plugins.json';
+    $release = function (TestService $service, string $version, bool $versionedName = false): array {
+        $content = paperJar('EthoriaRename', $version);
+        $plugin = R::validateIndexEntry([
+            'id' => 'rename', 'name' => 'EthoriaRename', 'platform' => 'paper', 'version' => $version,
+            'path' => 'minecraft/EthoriaRename/releases/EthoriaRename'.($versionedName ? "-$version" : '').'.jar', 'sha256' => hash('sha256', $content), 'size' => strlen($content),
+        ]);
+        assert($plugin !== null);
+        $service->jars[$plugin['sha256']] = $content;
+
+        return [$plugin, ['repository' => 'Martindob/Ethoria.cz', 'branch' => 'main', 'sha' => str_repeat('a', 40), 'ci' => CiStatus::Green, 'plugins' => [$plugin], 'problems' => []]];
+    };
+    // Exactly one jar of the plugin, with this version inside, recorded in the metadata, nothing pending.
+    $onlyJar = function (string $version): bool {
+        $jars = jarsOnServer();
+        $metadata = metadata();
+
+        return count($jars) === 1 && DaemonFiles::$fs["plugins/{$jars[0]}"]['content'] === paperJar('EthoriaRename', $version)
+            && array_column($metadata['installed'] ?? [], 'filename') === $jars && $metadata['installed'][0]['version'] === $version
+            && ($metadata['pending_delete'] ?? []) === [];
+    };
+
+    // Updates: from a versioned name to the constant one, then alternating with the hash suffix; never two jars.
+    $service = resetAll();
+    [$plugin, $snapshot] = $release($service, '1.6.2', true);
+    $service->installOrUpdate($server, $plugin, $snapshot, true, false);
+    check($onlyJar('1.6.2') && jarsOnServer() === ['EthoriaRename-1.6.2.jar'], 'constant name: starts with a versioned jar');
+    foreach (['1.6.3', '1.6.4', '1.6.5', '1.6.6'] as $i => $version) {
+        [$plugin, $snapshot] = $release($service, $version);
+        $service->installOrUpdate($server, $plugin, $snapshot, true, true);
+        check($onlyJar($version), "constant name: update to $version leaves one jar");
+        check((jarsOnServer() === ['EthoriaRename.jar']) === ($i % 2 === 0), "constant name: $version never written over the running jar");
+    }
+
+    // Going back: refused as an update, possible by removing the plugin and installing the repository's version.
+    [$plugin, $snapshot] = $release($service, '1.6.3');
+    check(throwsReason(fn () => $service->installOrUpdate($server, $plugin, $snapshot, true, true), GitHubSourceException::DOWNGRADE) && $onlyJar('1.6.6'), 'constant name: downgrade refused');
+    $service->uninstall($server, 'rename');
+    check(jarsOnServer() === [], 'constant name: removed');
+    $service->installOrUpdate($server, $plugin, $snapshot, true, false);
+    check($onlyJar('1.6.3'), 'constant name: older version installed after removing');
+
+    // The old jar can't be deleted right now: pending, gone after the cleanup.
+    [$plugin, $snapshot] = $release($service, '1.6.7');
+    DaemonFiles::$failDelete = jarsOnServer();
+    check(throwsReason(fn () => $service->installOrUpdate($server, $plugin, $snapshot, true, true), GitHubSourceException::OLD_JAR_PENDING), 'constant name: old jar pending');
+    DaemonFiles::$failDelete = [];
+    $service->cleanupServer($server);
+    check($onlyJar('1.6.7'), 'constant name: one jar after the cleanup');
+
+    // The metadata file is missing (or lost the entry): whatever the jar is called, it is replaced, never doubled.
+    $lost = ['EthoriaRename.jar', 'EthoriaRename-a1b2c3d4e5f6.jar', 'EthoriaRename-3f9c2b7a1d00.jar', 'EthoriaRename-123456789012.jar', 'EthoriaRename-1.6.3.jar', 'EthoriaRename-1.6.3-a1b2c3d4e5f6.jar'];
+    $emptied = [
+        'missing' => null,
+        'empty list' => '{"schema":1,"installed":[]}',
+        'damaged entry' => '{"schema":1,"installed":[{"id":"rename","filename":"../x.jar","version":"1.6.3"},"x",null,{"id":5}],"pending_delete":["x",{"filename":7}]}',
+    ];
+    foreach ($emptied as $state => $json) {
+        foreach ($lost as $jar) {
+            $prepare = function () use ($jar, $json, $metadataPath, $release): array {
+                $service = resetAll();
+                putFile($jar, paperJar('EthoriaRename', '1.6.3'));
+                putFile('Vault-1.7.3.jar', 'foreign');
+                if ($json !== null) {
+                    DaemonFiles::$fs[$metadataPath] = ['content' => $json, 'modified' => '2026-10-01T00:00:00+00:00'];
+                }
+
+                return [$service, ...$release($service, '1.6.4')];
+            };
+            $replacedOk = function () use ($onlyJar): bool {
+                $foreign = DaemonFiles::$fs['plugins/Vault-1.7.3.jar']['content'] ?? null;
+                unset(DaemonFiles::$fs['plugins/Vault-1.7.3.jar']);
+
+                return $foreign === 'foreign' && $onlyJar('1.6.4');
+            };
+
+            [$service, $plugin, $snapshot] = $prepare();
+            $before = DaemonFiles::$fs;
+            check(throwsReason(fn () => $service->installOrUpdate($server, $plugin, $snapshot, true, false), GitHubSourceException::FILE_CONFLICT) && DaemonFiles::$fs === $before, "metadata $state, $jar: plain install refused");
+            $service->installOrUpdate($server, $plugin, $snapshot, true, false, true);
+            check($replacedOk(), "metadata $state, $jar: replaced, one jar");
+
+            [$service, , $snapshot] = $prepare();
+            check(count($service->autoUpdateServer($server, $snapshot)) === 1 && $replacedOk(), "metadata $state, $jar: automatic update leaves one jar");
+
+            // "Replace manual copies" off: nothing is installed next to it.
+            [$service, $plugin, $snapshot] = $prepare();
+            TestState::$config['minecraft-modrinth.github.replace_manual'] = false;
+            $before = jarsOnServer();
+            check(throwsReason(fn () => $service->installOrUpdate($server, $plugin, $snapshot, true, false, true), GitHubSourceException::FILE_CONFLICT)
+                && $service->autoUpdateServer($server, $snapshot) === [] && jarsOnServer() === $before, "metadata $state, $jar: replacing off, still one jar");
+        }
+    }
+
+    // The jar without a record is newer than the repository: only the version inside tells, and it is kept.
+    foreach (['EthoriaRename.jar', 'EthoriaRename-a1b2c3d4e5f6.jar'] as $jar) {
+        $service = resetAll();
+        putFile($jar, paperJar('EthoriaRename', '1.6.5'));
+        [$plugin, $snapshot] = $release($service, '1.6.4');
+        $before = DaemonFiles::$fs;
+        check($service->autoUpdateServer($server, $snapshot) === [] && DaemonFiles::$fs === $before, "metadata missing, newer $jar: kept by the automatic update");
+        check(throwsReason(fn () => $service->installOrUpdate($server, $plugin, $snapshot, true, false, true), GitHubSourceException::MANUAL_COPY, $message)
+            && str_contains((string) $message, 'newer') && DaemonFiles::$fs === $before, "metadata missing, newer $jar: kept by the button");
+        [$plugin, $snapshot] = $release($service, '1.6.6');
+        $service->installOrUpdate($server, $plugin, $snapshot, true, false, true);
+        check($onlyJar('1.6.6'), "metadata missing, newer $jar: replaced once the repository is newer");
+    }
+
+    // The metadata file is damaged: nothing is installed, updated, removed or written; after deleting it, all is well.
+    $valid = json_encode(['schema' => 1, 'installed' => [['id' => 'rename', 'name' => 'EthoriaRename', 'platform' => 'paper', 'version' => '1.6.3', 'filename' => 'EthoriaRename-a1b2c3d4e5f6.jar', 'size' => 1]]]);
+    $damaged = [
+        'empty file' => '', 'cut off' => substr($valid, 0, 90), 'not JSON' => "\0\0\0\0", 'null' => 'null', 'text' => '"x"',
+        'no list' => '{"schema":1}', 'list is text' => '{"installed":"x"}', 'invalid UTF-8' => str_replace('EthoriaRename"', "\xff\"", $valid),
+        'too large' => $valid.str_repeat(' ', 1024 * 1024),
+    ];
+    foreach ($damaged as $state => $json) {
+        $service = resetAll();
+        putFile('EthoriaRename-a1b2c3d4e5f6.jar', paperJar('EthoriaRename', '1.6.3'));
+        DaemonFiles::$fs[$metadataPath] = ['content' => $json, 'modified' => '2026-10-01T00:00:00+00:00'];
+        [$plugin, $snapshot] = $release($service, '1.6.4');
+        $before = DaemonFiles::$fs;
+        $refused = true;
+        foreach ([null, true, false] as $expect) {
+            $refused = $refused && throwsReason(fn () => $service->installOrUpdate($server, $plugin, $snapshot, true, $expect, true), GitHubSourceException::METADATA);
+        }
+        check($refused && throwsReason(fn () => $service->uninstall($server, 'rename'), GitHubSourceException::METADATA), "metadata damaged ($state): install, update and remove refused");
+        $service->cleanupServer($server);
+        check($service->autoUpdateServer($server, $snapshot) === [] && DaemonFiles::$fs === $before, "metadata damaged ($state): nothing on the server changed");
+
+        unset(DaemonFiles::$fs[$metadataPath]);
+        $service->installOrUpdate($server, $plugin, $snapshot, true, false, true);
+        check($onlyJar('1.6.4'), "metadata damaged ($state): one jar after deleting the file and replacing");
+    }
+
     echo (Result::$failures === 0 ? 'OK' : 'FAILED').' ('.Result::$checks.' checks, '.Result::$failures." failed)\n";
     exit(Result::$failures === 0 ? 0 : 1);
 }

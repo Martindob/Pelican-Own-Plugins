@@ -200,6 +200,18 @@ check(R::jarStem('GdprErase-Paper-2.0.jar') === 'gdprerase-paper', 'stem lower-c
 check(R::jarStem('EthoriaLeaderboard-1.0.0-SNAPSHOT.jar') === 'ethorialeaderboard', 'stem strips suffix');
 check(R::jarStem('plugin.jar') === 'plugin', 'stem without version');
 check(R::jarStem(R::alternativeFilename('gdprerase-paper-1.4.0.jar', $jarSha)) === 'gdprerase-paper', 'alternative name has the same stem');
+// 1.9.2: a jar without a version in its name, with the hash suffix of alternativeFilename()
+foreach (['a1b2c3d4e5f6', '3f9c2b7a1d00', '123456789012', 'abcdefabcdef', '1e5000000000'] as $hash) {
+    check(R::jarStem("EthoriaRename-$hash.jar") === 'ethoriarename', "stem without the hash $hash");
+    check(R::looksLikeSamePlugin("EthoriaRename-$hash.jar", 'EthoriaRename.jar', 'EthoriaRename'), "hash suffix $hash = same plugin");
+    check(!R::isNewerThanRepository("EthoriaRename-$hash.jar", ['version' => '1.6.3']), "hash $hash is not a version");
+}
+check(R::jarStem('EthoriaRename-abcdef.jar') === 'ethoriarename-abcdef', 'another suffix is not a hash');
+check(R::jarStem('EthoriaRename-addon-a1b2c3d4e5f6.jar') === 'ethoriarename-addon', 'hash suffix of another plugin');
+check(R::jarStem('a1b2c3d4e5f6.jar') === 'a1b2c3d4e5f6', 'a name that is only a hash stays');
+check(R::newerDeclaredVersion(['1.6.4'], ['version' => '1.6.3']) === '1.6.4', 'newer declared version');
+check(R::newerDeclaredVersion(['1.6.4-SNAPSHOT'], ['version' => '1.6.3']) === '1.6.4-SNAPSHOT', 'newer declared snapshot');
+check(R::newerDeclaredVersion(['1.6.3', '1.6.2', '${project.version}', ''], ['version' => '1.6.3']) === null, 'same, older or no usable declared version');
 check(R::belongsToSamePlugin('gdprerase-paper-1.3.0.jar', 'gdprerase-paper-1.4.0.jar'), 'other version = same plugin');
 check(!R::belongsToSamePlugin('gdprerase-velocity-1.4.0.jar', 'gdprerase-paper-1.4.0.jar'), 'other platform = different plugin');
 check(!R::belongsToSamePlugin('gdprerase-paper-addon-1.0.0.jar', 'gdprerase-paper-1.4.0.jar'), 'addon = different plugin');

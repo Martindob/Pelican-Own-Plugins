@@ -178,6 +178,8 @@ final class GitHubSourceRules
     public static function jarStem(string $filename): string
     {
         $stem = preg_replace('/\.jar$/i', '', $filename) ?? $filename;
+        // The suffix of alternativeFilename() - also on a jar without a version in its name ("EthoriaRename-<hash>.jar").
+        $stem = preg_replace('/(?<=.)-[0-9a-f]{12}$/', '', $stem) ?? $stem;
         // A separator, an optional "v", then a dotted version and any "-SNAPSHOT"/"+build"/"-<hash>" suffixes.
         $withoutVersion = preg_replace('/[-_]v?\d+(\.\d+)*([-+][A-Za-z0-9.]+)*$/', '', $stem);
 
@@ -927,6 +929,24 @@ final class GitHubSourceRules
         return $version !== null && preg_match('/^\d{1,9}(\.\d{1,9}){0,2}$/', $version)
             && is_string($plugin['version'] ?? null) && self::isValidVersion($plugin['version'])
             && self::compareVersions($version, $plugin['version']) > 0;
+    }
+
+    /**
+     * The newest version a manual copy declares inside (plugin.yml / velocity-plugin.json) when it is newer than the
+     * repository's, or null. The file name alone says nothing for a jar without a version in its name.
+     *
+     * @param  array<int, string>  $versions
+     * @param  array{version?: string}  $plugin
+     */
+    public static function newerDeclaredVersion(array $versions, array $plugin): ?string
+    {
+        foreach ($versions as $version) {
+            if (self::isNewerThanRepository("copy-$version.jar", $plugin)) {
+                return $version;
+            }
+        }
+
+        return null;
     }
 
     /** The version in a jar's file name ("EthoriaChat-1.8.0.jar" -> "1.8.0"), or null. */

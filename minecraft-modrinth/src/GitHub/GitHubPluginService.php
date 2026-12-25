@@ -1360,6 +1360,13 @@ class GitHubPluginService
                 throw new GitHubSourceException(GitHubSourceException::MANUAL_COPY, "plugins/$name on server #{$server->id} is not replaced with {$plugin['id']}: $reason");
             }
 
+            if (($newer = GitHubSourceRules::newerDeclaredVersion($inspected['versions'], $plugin)) !== null) {
+                $reason = 'it declares version '.GitHubSourceRules::describeValue($newer).", newer than the repository's {$plugin['version']}";
+                $this->rememberRefusal($server, $plugin, $file, $reason);
+
+                throw new GitHubSourceException(GitHubSourceException::MANUAL_COPY, "plugins/$name on server #{$server->id} is not replaced with {$plugin['id']}: $reason");
+            }
+
             $result[] = ['filename' => $name, 'size' => (int) ($file['size'] ?? 0)];
         }
 
@@ -1367,13 +1374,13 @@ class GitHubPluginService
     }
 
     /**
-     * What a manual copy declares itself as (see GitHubSourceRules::jarDescriptorNames()), read
+     * What a manual copy declares itself as (see GitHubSourceRules::jarDescriptor()), read
      * from the node - the whole jar has to be downloaded for that, so only when it is about to
      * be replaced, and remembered by name, size and modification time. False when it can't be
      * read right now.
      *
      * @param  array<string, mixed>  $file
-     * @return array{names: array<int, string>|null, problem: string|null}|false
+     * @return array{names: array<int, string>|null, versions: array<int, string>, problem: string|null}|false
      */
     protected function inspectManualCopy(Server $server, array $file, string $platform): array|false
     {
@@ -1381,11 +1388,11 @@ class GitHubPluginService
         $key = 'minecraft-modrinth:github:copy:'.md5(implode("\0", [$server->uuid, $platform, $name, (string) ($file['size'] ?? ''), (string) ($file['modified'] ?? '')]));
 
         $cached = Cache::get($key);
-        if (is_array($cached) && array_key_exists('names', $cached) && array_key_exists('problem', $cached)) {
+        if (is_array($cached) && array_key_exists('names', $cached) && array_key_exists('problem', $cached) && is_array($cached['versions'] ?? null)) {
             return $cached;
         }
 
-        $tooLarge = ['names' => null, 'problem' => 'larger than '.GitHubSourceRules::MAX_JAR_BYTES.' bytes'];
+        $tooLarge = ['names' => null, 'versions' => [], 'problem' => 'larger than '.GitHubSourceRules::MAX_JAR_BYTES.' bytes'];
 
         if ((int) ($file['size'] ?? 0) > GitHubSourceRules::MAX_JAR_BYTES) {
             $result = $tooLarge;
@@ -1411,7 +1418,8 @@ class GitHubPluginService
                 $result = $tooLarge;
             } else {
                 $problem = null;
-                $result = ['names' => $this->descriptorNamesOfContent($content, $platform, $problem), 'problem' => $problem];
+                $descriptor = $this->descriptorOfContent($content, $platform, $problem);
+                $result = ['names' => $descriptor['names'] ?? null, 'versions' => $descriptor['versions'] ?? [], 'problem' => $problem];
                 unset($content);
             }
         }

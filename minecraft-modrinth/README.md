@@ -224,8 +224,9 @@ Individual invalid entries are skipped and logged.
 - **Damaged `plugins/.github-plugins.json`**: if it can't be read or isn't valid (or is larger than
   1 MB), the page says so and nothing is installed, updated or removed on that server - an empty
   list written over it would make every recorded jar untracked. To recover, fix the JSON by hand
-  (the format is shown above), or delete the file and then delete the jars it listed from
-  `plugins/` and install them again from the page (their configuration folders stay).
+  (the format is shown above), or delete the file: the jars it listed then count as
+  [manual copies](#manual-copies-replaced-with-the-github-version) and **Replace with GitHub version** (or the automatic
+  update) records them again, one jar per plugin (their configuration folders stay).
 - The running server keeps using what it loaded: **a new or updated plugin is used after the next
   server restart**.
 - **Update all**: shown on the GitHub Plugins page whenever at least one installed plugin has an
@@ -423,7 +424,8 @@ manually**, as in 1.4.1.
     can't be read), and not more than 3 copies of one plugin at once;
   - never a copy whose file name carries a **newer version** than the repository's
     (`EthoriaChat-1.9.0.jar` while the index has 1.8.1, e.g. a hotfix uploaded by hand): it is
-    never replaced with the older repository jar, automatically or by a click;
+    never replaced with the older repository jar, automatically or by a click. Since 1.9.2 the **version inside** the copy
+    (`plugin.yml` / `velocity-plugin.json`) is checked too, so a jar without a version in its name is protected as well;
   - **checked by the plugin name inside**: before deleting it, the panel reads the manual copy
     from the node and compares the `name` of its `plugin.yml` / `paper-plugin.yml` (Paper) or the
     `id` of its `velocity-plugin.json` (Velocity) with the repository jar. Wings can't read a
@@ -484,6 +486,13 @@ manually**, as in 1.4.1.
 
 ## Changes
 
+- **1.9.2** - **Jars without a version in their name** (`EthoriaRename.jar`) when `plugins/.github-plugins.json` is
+  missing, was deleted or lost an entry: a jar stored under the alternative name with a hash (`EthoriaRename-1a2b3c4d5e6f.jar`,
+  used because a running server's jar is never overwritten) wasn't recognised as the same plugin, so installing it again left
+  **two jars** of the plugin. It is recognised now and replaced like any manual copy. A manual copy whose `plugin.yml` /
+  `velocity-plugin.json` declares a **newer version** than the repository's is kept, not only one with a newer version in its
+  file name. A damaged metadata file still stops everything on that server; after deleting it the plugins can be taken over
+  again. No page, setting, permission or migration was added or removed.
 - **1.9.1** - Automatic updates without a *Required workflow* (since 1.9.0 they install nothing then)
   log **one warning line** instead of an error with a stack trace (at most once per
   `report_throttle_minutes`). Set *Required workflow* (e.g. `build.yml`) in the plugin settings
